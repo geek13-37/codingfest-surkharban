@@ -1,0 +1,9 @@
+Photo: "Buryat archer at the Republic Surkharban Festival in the central stadium of Ulan-Ude"
+Photographer: Stefan Krist
+Source: Krist, Stefan. "Shamanic Sports: Buryat Wrestling, Archery, and Horse Racing."
+Religions 10, no. 5 (2019): 306. https://doi.org/10.3390/rel10050306
+License: Creative Commons Attribution 4.0 International (CC BY 4.0)
+https://creativecommons.org/licenses/by/4.0/
+
+The image was cropped and color-graded for the game menu.
+Attribution is provided in the game menu and in README.md.

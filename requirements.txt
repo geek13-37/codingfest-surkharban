@@ -1,0 +1,2 @@
+# pygame-ce — совместимый форк с mixer/font, работает на Python 3.14
+pygame-ce>=2.5.0

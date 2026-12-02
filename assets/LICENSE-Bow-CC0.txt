@@ -1,0 +1,6 @@
+"2D Bow" by FlashLeopard
+Source: https://opengameart.org/content/2d-bow
+License: CC0 1.0 Universal (Public Domain Dedication)
+https://creativecommons.org/publicdomain/zero/1.0/
+
+The bow image was cropped, recolored and used as the in-game bow model.
