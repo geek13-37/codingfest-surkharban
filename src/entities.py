@@ -195,3 +195,9 @@ def draw_target_icon(surface, key, center, size=56):
         pygame.draw.rect(surface, SUR_RED if data["kind"] == "ground" else (170, 50, 45),
                          (rect.left + 2, y - 3, width - 4, 7), border_radius=3)
         pygame.draw.rect(surface, darken(body, 60), rect, width=1, border_radius=7)
+        if data.get("hp", 1) > 1:
+            # Бронированный сур: металлические пластины по бокам.
+            pygame.draw.rect(surface, (150, 160, 172), (rect.left - 1, y - 8, 4, 16), border_radius=2)
+            pygame.draw.rect(surface, (150, 160, 172), (rect.right - 3, y - 8, 4, 16), border_radius=2)
+            pygame.draw.circle(surface, (205, 212, 222), (rect.left + 1, y - 5), 1)
+            pygame.draw.circle(surface, (205, 212, 222), (rect.right - 1, y - 5), 1)

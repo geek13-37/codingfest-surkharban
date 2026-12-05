@@ -1168,10 +1168,7 @@ class SurkharbanGame:
         self.draw_background()
         draw_panel(screen, pygame.Rect(70, 40, 860, 620), fill=PANEL, border=BORDER, radius=18, shadow=True)
         title = "КАК ИГРАТЬ" if self.rules_page == 0 else "МИШЕНИ И ЗАХОД"
-        subtitle = ("Коротко: что делать" if self.rules_page == 0
-                    else "Сколько дают и когда заканчивается турнир")
         draw_text(screen, title, font_h1, GOLD_LIGHT, center=(WIDTH // 2, 78), shadow=True)
-        draw_text(screen, subtitle, font_small, MUTED, center=(WIDTH // 2, 108))
 
         if self.rules_page == 0:
             left_x, right_x = 110, 540
@@ -1250,7 +1247,6 @@ class SurkharbanGame:
                 "Сбей все мишени - бонус +100 и новый заход.",
                 "Стрелы не пополняются.",
                 "Стрелы закончились - турнир завершен.",
-                "Последняя стрела всегда долетает.",
                 "Рекорд сохраняется автоматически.",
             ]
             y = 182
