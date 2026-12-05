@@ -12,7 +12,7 @@ from .assets import (
 )
 from .audio import (
     SND_SHOOT, SND_HIT, SND_BULLSEYE, SND_FIRE, SND_MISS,
-    SND_CLICK, SND_WIN, SND_LOSE, SND_ERROR, play_snd,
+    SND_CLICK, SND_WIN, SND_LOSE, SND_ERROR, SND_WHOOSH, play_snd,
 )
 from .storage import get_best_score, save_record, sorted_records, clear_all_records
 from .ui import (
@@ -21,7 +21,7 @@ from .ui import (
     draw_check_icon, draw_flame_icon,
 )
 from .entities import TargetSur, Particle, FloatingText, draw_target, draw_target_icon
-from .archer import draw_archer, ARCHER_X, BOW_POS
+from .archer import draw_archer, ARCHER_X, ARCHER_SCALE, BOW_POS
 
 
 class SurkharbanGame:
@@ -30,6 +30,8 @@ class SurkharbanGame:
         self.player_name = ""
         self.sound_enabled = True
         self.name_error = ""
+        self.error_message = ""
+        self.error_timer = 0.0
 
         self.diff_idx = 1
         self.total_arrows = 26
@@ -45,6 +47,7 @@ class SurkharbanGame:
         self.wind = 0.0
         self.wind_target = 0.0
         self.wind_timer = 0.0
+        self.gust_timer = 0.0
         self.anim_time = 0.0
         self.shake_timer = 0.0
         self.round_banner_timer = 0.0
@@ -60,6 +63,11 @@ class SurkharbanGame:
         self.arrow_trail = []
         self.is_fire_arrow = False
 
+        self.cam_x = 0.0
+        self.cam_target = 0.0
+        self.cam_hold = 0.0
+        self.preview_timer = 0.0
+
         self.targets = []
         self.particles = []
         self.float_texts = []
@@ -72,6 +80,12 @@ class SurkharbanGame:
              random.uniform(26, 58), random.uniform(0.6, 1.4)]
             for _ in range(22)
         ]
+        self.birds = [
+            {"x": random.uniform(0, WIDTH), "y": random.uniform(90, 300),
+             "vx": random.choice([-1, 1]) * random.uniform(18, 55),
+             "phase": random.uniform(0, math.tau)}
+            for _ in range(6)
+        ]
 
         self.records_sort = "name"
         self.records_search = ""
@@ -83,7 +97,7 @@ class SurkharbanGame:
         self.new_record = False
         self.best_score = 0
 
-        self.background_surface = self.make_background_surface()
+        self.build_background()
 
         # Главное меню.
         left = (WIDTH - 400) // 2
@@ -164,61 +178,62 @@ class SurkharbanGame:
     # Фон
     # ------------------------------------------------------------------
 
-    def make_background_surface(self):
-        surface = pygame.Surface((WIDTH, HEIGHT))
+    def build_background(self):
+        """Строит фон слоями для параллакса: небо, дальние сопки, ближние холмы, земля."""
+        gy = GROUND_Y
+        # Небо (статичное): градиент + солнце + птицы.
+        sky = pygame.Surface((WIDTH, HEIGHT))
         for y in range(HEIGHT):
-            if y <= GROUND_Y:
-                ratio = y / max(1, GROUND_Y)
+            if y <= gy:
+                ratio = y / max(1, gy)
                 if ratio < 0.52:
                     t = ratio / 0.52
-                    color = tuple(
-                        int(SKY_TOP[channel] + (SKY_MID[channel] - SKY_TOP[channel]) * t)
-                        for channel in range(3)
-                    )
+                    color = tuple(int(SKY_TOP[c] + (SKY_MID[c] - SKY_TOP[c]) * t) for c in range(3))
                 else:
                     t = (ratio - 0.52) / 0.48
-                    color = tuple(
-                        int(SKY_MID[channel] + (SKY_LOW[channel] - SKY_MID[channel]) * t)
-                        for channel in range(3)
-                    )
+                    color = tuple(int(SKY_MID[c] + (SKY_LOW[c] - SKY_MID[c]) * t) for c in range(3))
             else:
-                t = (y - GROUND_Y) / max(1, HEIGHT - GROUND_Y)
-                color = tuple(
-                    int(STEPPE[channel] + (STEPPE_DARK[channel] - STEPPE[channel]) * t)
-                    for channel in range(3)
-                )
-            pygame.draw.line(surface, color, (0, y), (WIDTH, y))
-
-        # Солнце и мягкое свечение.
-        sun_center = (825, 150)
-        for radius, color in [(86, (247, 150, 95)), (68, (252, 178, 105)), (54, SUN)]:
+                color = STEPPE
+            pygame.draw.line(sky, color, (0, y), (WIDTH, y))
+        sun_center = (780, 150)
+        for radius, glow_color in [(86, (247, 150, 95)), (68, (252, 178, 105)), (54, SUN)]:
             glow = pygame.Surface((WIDTH, HEIGHT), pygame.SRCALPHA)
-            pygame.draw.circle(glow, (*color, 55), sun_center, radius)
-            surface.blit(glow, (0, 0))
-        pygame.draw.circle(surface, SUN, sun_center, 52)
+            pygame.draw.circle(glow, (*glow_color, 55), sun_center, radius)
+            sky.blit(glow, (0, 0))
+        pygame.draw.circle(sky, SUN, sun_center, 52)
+        self.sky_surface = sky
 
-        # Дальние сопки.
-        pygame.draw.polygon(surface, HILL_FAR, [
-            (0, GROUND_Y), (0, 355), (170, 300), (360, 370),
-            (580, 285), (790, 345), (WIDTH, 310), (WIDTH, GROUND_Y)
-        ])
-        # Ближние холмы.
-        pygame.draw.polygon(surface, HILL_NEAR, [
-            (0, GROUND_Y), (0, 455), (230, 395), (480, 470),
-            (730, 380), (WIDTH, 435), (WIDTH, GROUND_Y)
-        ])
+        # Дальние сопки (двигаются медленно).
+        far = pygame.Surface((WORLD_W, HEIGHT), pygame.SRCALPHA)
+        far_pts = [(0, gy), (0, 360), (180, 300), (400, 378), (650, 282), (900, 352),
+                   (1150, 292), (1400, 366), (1650, 300), (1900, 346), (WORLD_W, 322), (WORLD_W, gy)]
+        pygame.draw.polygon(far, HILL_FAR, far_pts)
+        self.far_hills = far
 
-        # Земля и трава по кромке.
-        pygame.draw.rect(surface, STEPPE, (0, GROUND_Y, WIDTH, HEIGHT - GROUND_Y))
-        pygame.draw.line(surface, GOLD, (0, GROUND_Y), (WIDTH, GROUND_Y), 3)
-        for index in range(WIDTH // 8):
+        # Ближние холмы (двигаются быстрее).
+        near = pygame.Surface((WORLD_W, HEIGHT), pygame.SRCALPHA)
+        near_pts = [(0, gy), (0, 458), (250, 395), (520, 478), (800, 382), (1080, 468),
+                    (1350, 392), (1650, 462), (1900, 402), (WORLD_W, 446), (WORLD_W, gy)]
+        pygame.draw.polygon(near, HILL_NEAR, near_pts)
+        self.near_hills = near
+
+        # Земля, трава и юрты (двигаются вместе с миром).
+        ground = pygame.Surface((WORLD_W, HEIGHT), pygame.SRCALPHA)
+        for y in range(gy, HEIGHT):
+            t = (y - gy) / max(1, HEIGHT - gy)
+            color = tuple(int(STEPPE[c] + (STEPPE_DARK[c] - STEPPE[c]) * t) for c in range(3))
+            pygame.draw.line(ground, color, (0, y), (WORLD_W, y))
+        pygame.draw.line(ground, GOLD, (0, gy), (WORLD_W, gy), 3)
+        for index in range(WORLD_W // 8):
             x = index * 8 + 4
-            pygame.draw.line(surface, (58, 98, 62), (x, GROUND_Y + 2), (x, GROUND_Y - 9), 2)
-            pygame.draw.line(surface, (76, 120, 76), (x + 3, GROUND_Y + 2), (x + 6, GROUND_Y - 6), 1)
-            pygame.draw.line(surface, (50, 86, 58), (x - 3, GROUND_Y + 2), (x - 5, GROUND_Y - 4), 1)
+            pygame.draw.line(ground, (58, 98, 62), (x, gy + 2), (x, gy - 9), 2)
+            pygame.draw.line(ground, (76, 120, 76), (x + 3, gy + 2), (x + 6, gy - 6), 1)
+            pygame.draw.line(ground, (50, 86, 58), (x - 3, gy + 2), (x - 5, gy - 4), 1)
+        for yurt_x in (600, 1250, 1850):
+            self._draw_yurt(ground, yurt_x)
+        self.ground_surface = ground
 
-        # Юрта на дальнем плане: стена, коническая крыша, дверь и венец.
-        yurt_x = 955
+    def _draw_yurt(self, surface, yurt_x):
         yurt_y = GROUND_Y - 4
         wall = pygame.Rect(yurt_x - 34, yurt_y - 40, 68, 36)
         pygame.draw.rect(surface, (128, 96, 66), wall, border_radius=6)
@@ -237,12 +252,6 @@ class SurkharbanGame:
         pygame.draw.rect(surface, (66, 44, 30), (yurt_x - 10, yurt_y - 28, 20, 26), border_radius=3)
         pygame.draw.rect(surface, (120, 84, 52), (yurt_x - 10, yurt_y - 28, 20, 26), 2, border_radius=3)
 
-        # Птицы.
-        for bx, by in [(600, 180), (615, 175), (630, 182), (700, 145), (712, 150)]:
-            pygame.draw.lines(surface, (54, 43, 60), False, [(bx - 4, by), (bx, by - 4), (bx + 4, by)], 1)
-
-        return surface
-
     # ------------------------------------------------------------------
     # Данные и запуск
     # ------------------------------------------------------------------
@@ -260,12 +269,17 @@ class SurkharbanGame:
         self.wind = 0.0
         self.wind_target = 0.0
         self.wind_timer = 2.0
+        self.gust_timer = random.uniform(3.5, 6.0)
         self.shake_timer = 0.0
         self.round_banner_timer = 1.5
         self.aim_angle = -0.35
         self.charging = False
         self.power = 0.0
         self.arrow_active = False
+        self.cam_x = 0.0
+        self.cam_target = 0.0
+        self.cam_hold = 0.0
+        self.preview_timer = 0.0
         self.arrow_trail.clear()
         self.is_fire_arrow = False
         self.particles.clear()
@@ -284,10 +298,20 @@ class SurkharbanGame:
         if self.state != "PLAYING":
             return
         self.end_reason = reason
-        self.new_record = save_record(self.player_name, self.score)
+        self.new_record, save_error = save_record(self.player_name, self.score)
+        if save_error:
+            self.notify_error(save_error)
         self.best_score = get_best_score(self.player_name)
         self.state = "GAME_OVER"
         play_snd(SND_WIN if self.accuracy() >= 60 else SND_LOSE, self.sound_enabled)
+
+    def notify_error(self, text):
+        """Показывает сообщение об ошибке внизу справа вместо вылета."""
+        try:
+            self.error_message = str(text)
+            self.error_timer = 6.0
+        except Exception:
+            pass
 
     def accuracy(self):
         if self.shots_fired <= 0:
@@ -313,6 +337,9 @@ class SurkharbanGame:
         speed_mult = self.get_speed_mult() * (1.0 + 0.06 * max(0, self.round_num - 1))
         keys = list(self.current_diff()["target_keys"])
         self.targets = [TargetSur(key, speed_mult) for key in keys]
+        # Короткий показ мишеней в начале захода.
+        self.preview_timer = 1.6
+        self.cam_hold = 0.0
 
     def roll_wind(self, initial=False):
         max_wind = self.get_wind_max()
@@ -326,13 +353,20 @@ class SurkharbanGame:
             self.wind_timer = random.uniform(3.5, 5.5)
 
     def update_wind(self, dt):
-        if self.get_wind_max() > 0:
-            self.wind_timer -= dt
-            if self.wind_timer <= 0:
-                self.roll_wind()
-            self.wind += (self.wind_target - self.wind) * min(1.0, dt * 1.8)
-        else:
+        max_wind = self.get_wind_max()
+        if max_wind <= 0:
             self.wind = 0.0
+            return
+        self.wind_timer -= dt
+        if self.wind_timer <= 0:
+            self.roll_wind()
+        # Резкие порывы: ветер на пару секунд усиливается вдвое.
+        self.gust_timer -= dt
+        if self.gust_timer <= 0:
+            self.gust_timer = random.uniform(3.5, 6.5)
+            self.wind_target = random.choice([-1, 1]) * max_wind * 2.0
+            self.wind_timer = max(self.wind_timer, 1.8)
+        self.wind += (self.wind_target - self.wind) * min(1.0, dt * 1.8)
 
     # ------------------------------------------------------------------
     # События
@@ -483,7 +517,9 @@ class SurkharbanGame:
                     elif self.btn_pause_menu.collidepoint(event.pos):
                         play_snd(SND_CLICK, self.sound_enabled)
                         if self.score > 0:
-                            save_record(self.player_name, self.score)
+                            _, save_error = save_record(self.player_name, self.score)
+                            if save_error:
+                                self.notify_error(save_error)
                         self.state = "MENU"
 
             elif self.state == "GAME_OVER":
@@ -595,16 +631,19 @@ class SurkharbanGame:
         self.shots_fired += 1
         self.arrow_x = float(BOW_POS[0])
         self.arrow_y = float(BOW_POS[1])
-        speed = 760.0 + self.power * 760.0
+        speed = 850.0 + self.power * 850.0
         self.arrow_vx = math.cos(self.aim_angle) * speed
         self.arrow_vy = math.sin(self.aim_angle) * speed
         self.arrow_trail.clear()
         self.is_fire_arrow = self.streak >= 2
         play_snd(SND_FIRE if self.is_fire_arrow else SND_SHOOT, self.sound_enabled)
+        play_snd(SND_WHOOSH, self.sound_enabled)
 
     def update(self, dt):
         dt_sec = dt / 1000.0
         self.anim_time += dt_sec
+        if self.error_timer > 0:
+            self.error_timer = max(0.0, self.error_timer - dt_sec)
         self.update_effects(dt_sec)
 
         if self.round_banner_timer > 0:
@@ -616,7 +655,8 @@ class SurkharbanGame:
         self.update_wind(dt_sec)
 
         mx, my = pygame.mouse.get_pos()
-        dx = max(20, mx - BOW_POS[0])
+        bow_screen_x = BOW_POS[0] - self.cam_x
+        dx = max(20, mx - bow_screen_x)
         dy = my - BOW_POS[1]
         self.aim_angle = clamp(math.atan2(dy, dx), -1.32, 0.25)
 
@@ -629,7 +669,41 @@ class SurkharbanGame:
         if self.arrow_active:
             self.update_arrow(dt_sec)
 
+        self.update_camera(dt_sec)
+
+    def update_camera(self, dt):
+        """Камера следит за стрелой и плавно возвращается к лучнику."""
+        limit = WORLD_W - WIDTH
+        if self.charging:
+            self.preview_timer = 0.0
+        if self.arrow_active:
+            self.cam_target = clamp(self.arrow_x - WIDTH * 0.42, 0, limit)
+            self.cam_hold = 0.9
+            speed = 5.0
+        elif self.cam_hold > 0:
+            self.cam_hold -= dt
+            self.cam_target = self.cam_x
+            speed = 5.0
+        elif self.preview_timer > 0:
+            self.preview_timer -= dt
+            alive = [t.base_x for t in self.targets if t.alive]
+            center = sum(alive) / len(alive) if alive else WORLD_W * 0.6
+            self.cam_target = clamp(center - WIDTH * 0.55, 0, limit)
+            speed = 6.0
+        else:
+            self.cam_target = 0
+            speed = 7.0
+        self.cam_x += (self.cam_target - self.cam_x) * min(1.0, dt * speed)
+
     def update_effects(self, dt_sec):
+        for bird in self.birds:
+            bird["x"] += bird["vx"] * dt_sec
+            if bird["x"] > WIDTH + 20:
+                bird["x"] = -20
+                bird["y"] = random.uniform(90, 300)
+            elif bird["x"] < -20:
+                bird["x"] = WIDTH + 20
+                bird["y"] = random.uniform(90, 300)
         for particle in self.particles[:]:
             particle.update(dt_sec)
             if particle.life <= 0:
@@ -650,7 +724,7 @@ class SurkharbanGame:
         previous_y = self.arrow_y
 
         self.arrow_vx += self.wind * 1500.0 * dt_sec
-        self.arrow_vy += 1280.0 * dt_sec
+        self.arrow_vy += 1450.0 * dt_sec
         self.arrow_x += self.arrow_vx * dt_sec
         self.arrow_y += self.arrow_vy * dt_sec
 
@@ -671,36 +745,75 @@ class SurkharbanGame:
             self.register_hit(hit_target)
             return
 
-        if self.arrow_y >= GROUND_Y - 8 or self.arrow_x > WIDTH + 40 or self.arrow_x < -40:
+        if self.arrow_y >= GROUND_Y - 8:
             self.arrow_active = False
-            self.register_miss()
+            self.register_miss(on_ground=True)
+            return
+
+        if self.arrow_x > WORLD_W + 40 or self.arrow_x < -40:
+            self.arrow_active = False
+            self.register_miss(on_ground=False)
             return
 
     def register_hit(self, target):
+        self.cam_hold = 0.9
+        if target.hp > 1:
+            # Первое попадание - скол: броня треснула, но мишень цела.
+            target.hp -= 1
+            self.shake_timer = 0.18
+            self.add_particles(target.x, target.y, (198, 206, 216), 14)
+            self.float_texts.append(
+                FloatingText("СКОЛ!", target.x, target.y - 60, (205, 212, 222))
+            )
+            play_snd(SND_HIT, self.sound_enabled)
+            self.is_fire_arrow = False
+            self.resolve_shot()
+            return
+
         target.alive = False
         self.streak += 1
         self.best_streak = max(self.best_streak, self.streak)
         self.hits += 1
+        # Попадание ближе к центру - "в яблочко", дает +50% очков.
+        distance = math.hypot(self.arrow_x - target.x, self.arrow_y - target.y)
+        bullseye = distance <= target.radius * 0.5
         fire_mult = 2 if self.is_fire_arrow else 1
         diff_mult = self.get_score_multiplier()
         gained = int(round(target.points * fire_mult * diff_mult))
+        if bullseye:
+            gained = int(round(gained * 1.5))
         self.score += gained
         self.shake_timer = 0.22
-        self.add_particles(target.x, target.y, GOLD_LIGHT if not self.is_fire_arrow else FIRE_LIGHT, 24)
-        label = f"+{gained}" + ("  ОГОНЬ x2!" if self.is_fire_arrow else "")
-        self.float_texts.append(FloatingText(label, target.x, target.y - 36, GOLD_LIGHT))
-        play_snd(SND_FIRE if self.is_fire_arrow else SND_BULLSEYE if target.points >= 150 else SND_HIT,
+        self.add_particles(target.x, target.y,
+                           GOLD_LIGHT if not self.is_fire_arrow else FIRE_LIGHT,
+                           36 if bullseye else 24)
+        label = f"+{gained}"
+        if bullseye:
+            label += "  В ЯБЛОЧКО!"
+        if self.is_fire_arrow:
+            label += "  ОГОНЬ x2!"
+        self.float_texts.append(FloatingText(label, target.x, target.y - 36,
+                                             (255, 240, 180) if bullseye else GOLD_LIGHT))
+        play_snd(SND_FIRE if self.is_fire_arrow
+                 else SND_BULLSEYE if (bullseye or target.points >= 150) else SND_HIT,
                  self.sound_enabled)
         self.is_fire_arrow = False
         self.resolve_shot()
 
-    def register_miss(self):
+    def register_miss(self, on_ground=True):
         self.arrow_active = False
+        self.cam_hold = 0.9
         self.streak = 0
         self.is_fire_arrow = False
         self.shake_timer = 0.12
-        self.add_particles(clamp(self.arrow_x, 20, WIDTH - 20), GROUND_Y - 4, (206, 198, 180), 12)
-        self.float_texts.append(FloatingText("Мимо!", clamp(self.arrow_x, 40, WIDTH - 60), GROUND_Y - 70, DANGER))
+        # Частицы и текст - в мировых координатах, ровно там, где упала стрела.
+        hit_x = clamp(self.arrow_x, 12, WORLD_W - 12)
+        if on_ground:
+            hit_y = GROUND_Y - 4
+        else:
+            hit_y = clamp(self.arrow_y, 80, GROUND_Y - 20)
+        self.add_particles(hit_x, hit_y, (206, 198, 180), 12)
+        self.float_texts.append(FloatingText("Мимо!", hit_x, hit_y - 34, DANGER))
         play_snd(SND_MISS, self.sound_enabled)
         self.resolve_shot()
 
@@ -733,11 +846,17 @@ class SurkharbanGame:
     # Отрисовка фона
     # ------------------------------------------------------------------
 
-    def draw_background(self):
-        screen.blit(self.background_surface, (0, 0))
+    def draw_background(self, surface=None, cam=0):
+        surface = surface or screen
+        cam = clamp(cam, 0, WORLD_W - WIDTH)
+        surface.blit(self.sky_surface, (0, 0))
+        surface.blit(self.far_hills, (-int(cam * 0.30), 0))
+        surface.blit(self.near_hills, (-int(cam * 0.55), 0))
+        surface.blit(self.ground_surface, (-int(cam), 0))
 
-        # Травинки, летящие по ветру.
+        # Травинки, летящие по ветру (с параллаксом камеры).
         wind_dx = self.wind * 220.0 + 4.0
+        grass_span = WIDTH + 40
         for blade in self.grass:
             blade[0] += wind_dx * 0.016
             if blade[0] > WIDTH + 20:
@@ -746,12 +865,13 @@ class SurkharbanGame:
             if blade[0] < -20:
                 blade[0] = WIDTH + 20
             blade[2] += 0.02
-            x = int(blade[0])
+            x = int((blade[0] - cam * 0.9) % grass_span) - 20
             y = int(blade[1] + math.sin(blade[2]) * 2)
-            pygame.draw.line(screen, (196, 188, 132), (x, y), (x + 11, y - 3), 1)
+            pygame.draw.line(surface, (196, 188, 132), (x, y), (x + 11, y - 3), 1)
 
-        # Порывы ветра в воздухе.
+        # Порывы ветра в воздухе (с параллаксом камеры).
         wind_overlay = pygame.Surface((WIDTH, HEIGHT), pygame.SRCALPHA)
+        streak_span = WIDTH + 80
         for streak in self.wind_streaks:
             streak[0] += wind_dx * streak[3] * 0.016
             if streak[0] > WIDTH + 60:
@@ -760,19 +880,45 @@ class SurkharbanGame:
             if streak[0] < -60:
                 streak[0] = WIDTH + 60
             length = streak[2]
-            x = streak[0]
+            x = (streak[0] - cam * 0.65) % streak_span - 40
             y = streak[1]
             alpha = int(46 + 44 * streak[3])
             pygame.draw.line(wind_overlay, (255, 244, 214, alpha), (x - length, y), (x, y), 1)
             pygame.draw.line(wind_overlay, (255, 244, 214, alpha // 2),
                              (x - length - 16, y + 1), (x - length, y + 1), 1)
-        screen.blit(wind_overlay, (0, 0))
+        surface.blit(wind_overlay, (0, 0))
 
-        # Флаг Бурятии на столбе: синяя, белая и жёлтая полосы с соёмбо.
+        # Живые птицы в небе.
+        t = self.anim_time
+        for bird in self.birds:
+            bx = int(bird["x"])
+            by = int(bird["y"] + math.sin(t * 2.0 + bird["phase"]) * 3)
+            flap = math.sin(t * 9.0 + bird["phase"]) * 3
+            pygame.draw.lines(surface, (46, 40, 58), False,
+                              [(bx - 5, by + flap), (bx, by), (bx + 5, by + flap)], 1)
+
+        # Дым поднимается из юрт.
+        smoke = pygame.Surface((WIDTH, HEIGHT), pygame.SRCALPHA)
+        for yurt_x in (600, 1250, 1850):
+            sx = yurt_x - int(cam)
+            if -80 <= sx <= WIDTH + 80:
+                base_y = GROUND_Y - 82
+                for k in range(3):
+                    age = (t * 0.35 + k * 0.33) % 1.0
+                    px = sx + math.sin(t * 1.3 + k * 2 + yurt_x) * 5 + age * 14 + self.wind * 120 * age
+                    py = base_y - age * 55
+                    radius = int(3 + age * 6)
+                    alpha = int(85 * (1.0 - age))
+                    pygame.draw.circle(smoke, (208, 205, 212, alpha), (int(px), int(py)), radius)
+        surface.blit(smoke, (0, 0))
+
+    def draw_flag(self, surface=None):
+        """Флаг Бурятии колышется на ветру. Показывается только в главном меню."""
+        surface = surface or screen
         pole_x = 52
         pole_top = GROUND_Y - 232
-        pygame.draw.line(screen, WOOD, (pole_x, GROUND_Y), (pole_x, pole_top), 5)
-        pygame.draw.circle(screen, GOLD, (pole_x, pole_top - 3), 5)
+        pygame.draw.line(surface, WOOD, (pole_x, GROUND_Y), (pole_x, pole_top), 5)
+        pygame.draw.circle(surface, GOLD, (pole_x, pole_top - 3), 5)
 
         flag_left = pole_x + 3
         flag_top = GROUND_Y - 218
@@ -803,85 +949,105 @@ class SurkharbanGame:
             for step in range(steps, -1, -1):
                 fx = flag_left + flag_width * step / steps
                 points.append((fx, bottom + flag_shift(fx)))
-            pygame.draw.polygon(screen, color, points)
-
-        # Соёмбо: пламя над солнцем с полумесяцем, в верхнем левом углу.
-        soy = (232, 184, 66)
-        sx = flag_left + 21
-        sy = flag_top + 14
-        pygame.draw.polygon(screen, soy, [
-            (sx, sy - 14), (sx + 6, sy - 4), (sx + 2, sy - 4),
-            (sx + 2, sy - 1), (sx - 2, sy - 1), (sx - 2, sy - 4),
-            (sx - 6, sy - 4),
-        ])
-        pygame.draw.circle(screen, soy, (int(sx), int(sy + 3)), 6)
-        pygame.draw.circle(screen, stripes[0], (int(sx + 3), int(sy + 3)), 5)
+            pygame.draw.polygon(surface, color, points)
 
     # ------------------------------------------------------------------
     # Отрисовка мира
     # ------------------------------------------------------------------
 
-    def draw_world(self, offset=(0, 0)):
+    def draw_world(self, offset=(0, 0), surface=None):
+        surface = surface or screen
         for target in self.targets:
             if target.alive:
-                draw_target(screen, target, offset)
+                draw_target(surface, target, offset)
 
-        # Прицельная траектория.
-        if self.charging and not self.arrow_active:
-            self.draw_trajectory(offset)
+        # Прицельная траектория (на «Мастере» ее нет - только чутье).
+        if self.charging and not self.arrow_active and self.current_diff().get("aim_guide", True):
+            self.draw_trajectory(offset, surface)
 
         # Стрела.
         if self.arrow_active:
-            self.draw_arrow(offset)
+            self.draw_arrow(offset, surface)
 
         # Частицы.
         for particle in self.particles:
-            particle.draw(screen, offset)
+            particle.draw(surface, offset)
 
         # Лучник.
         draw_archer(
-            screen, ARCHER_X + offset[0], GROUND_Y + offset[1],
+            surface, ARCHER_X + offset[0], GROUND_Y + offset[1],
             self.aim_angle, self.power, self.charging, self.is_fire_arrow,
-            1.0, (0, 0), not self.arrow_active, self.anim_time
+            ARCHER_SCALE, (0, 0), not self.arrow_active, self.anim_time
         )
 
         for text in self.float_texts:
-            text.draw(screen, offset, font_small)
+            text.draw(surface, offset, font_small)
 
-    def draw_trajectory(self, offset):
+    def draw_trajectory(self, offset, surface=None):
+        surface = surface or screen
         sim_x = float(BOW_POS[0])
         sim_y = float(BOW_POS[1])
-        speed = 760.0 + self.power * 760.0
+        speed = 850.0 + self.power * 850.0
         vx = math.cos(self.aim_angle) * speed
         vy = math.sin(self.aim_angle) * speed
         step = 1.0 / 60.0
-        for index in range(48):
+        base = FIRE_LIGHT if self.streak >= 2 else (240, 232, 210)
+        trail = pygame.Surface((WIDTH, HEIGHT), pygame.SRCALPHA)
+        total = 30
+        for index in range(total):
             vx += self.wind * 1500.0 * step
-            vy += 1280.0 * step
+            vy += 1450.0 * step
             sim_x += vx * step
             sim_y += vy * step
             if sim_y >= GROUND_Y - 6:
                 break
             if index % 2 == 0:
-                color = FIRE_LIGHT if self.streak >= 2 else (240, 232, 210)
-                pygame.draw.circle(screen, color, (int(sim_x + offset[0]), int(sim_y + offset[1])), 2)
+                # Подсказка гаснет уже на середине дуги - прицел только примерный.
+                fade = 1.0 - index / (total * 0.6)
+                if fade <= 0:
+                    break
+                alpha = int(200 * fade)
+                pygame.draw.circle(
+                    trail, (*base, alpha),
+                    (int(sim_x + offset[0]), int(sim_y + offset[1])), 2
+                )
+        surface.blit(trail, (0, 0))
 
-    def draw_arrow(self, offset):
+    def draw_arrow(self, offset, surface=None):
+        surface = surface or screen
+        ox, oy = offset
+        core = FIRE_LIGHT if self.is_fire_arrow else (255, 250, 228)
+        glow_color = FIRE if self.is_fire_arrow else (255, 205, 120)
+        n = max(1, len(self.arrow_trail))
+        glow = pygame.Surface((WIDTH, HEIGHT), pygame.SRCALPHA)
         for index, (tx, ty) in enumerate(self.arrow_trail):
-            ratio = (index + 1) / max(1, len(self.arrow_trail))
-            color = FIRE if self.is_fire_arrow else (238, 230, 208)
-            pygame.draw.circle(screen, color, (int(tx + offset[0]), int(ty + offset[1])), max(1, int(4 * ratio)))
+            ratio = (index + 1) / n
+            gx = int(tx + ox)
+            gy = int(ty + oy)
+            pygame.draw.circle(glow, (*glow_color, int(95 * ratio)), (gx, gy), max(2, int(8 * ratio)))
 
         angle = math.atan2(self.arrow_vy, self.arrow_vx)
         tip_x = self.arrow_x + math.cos(angle) * 28
         tip_y = self.arrow_y + math.sin(angle) * 28
-        tail_x = self.arrow_x - math.cos(angle) * 22
-        tail_y = self.arrow_y - math.sin(angle) * 22
-        pygame.draw.line(screen, FIRE_LIGHT if self.is_fire_arrow else GOLD_LIGHT,
-                         (tail_x + offset[0], tail_y + offset[1]),
-                         (tip_x + offset[0], tip_y + offset[1]), 3)
-        pygame.draw.circle(screen, FIRE if self.is_fire_arrow else RED,
-                           (int(tip_x + offset[0]), int(tip_y + offset[1])), 4)
+        tail_x = self.arrow_x - math.cos(angle) * 26
+        tail_y = self.arrow_y - math.sin(angle) * 26
+        pygame.draw.line(glow, (*glow_color, 130),
+                         (tail_x + ox, tail_y + oy), (tip_x + ox, tip_y + oy), 6)
+        surface.blit(glow, (0, 0))
+
+        for index, (tx, ty) in enumerate(self.arrow_trail):
+            ratio = (index + 1) / n
+            pygame.draw.circle(surface, core, (int(tx + ox), int(ty + oy)), max(1, int(3 * ratio)))
+        pygame.draw.line(surface, core, (tail_x + ox, tail_y + oy), (tip_x + ox, tip_y + oy), 2)
+        pygame.draw.circle(surface, (255, 255, 255) if not self.is_fire_arrow else FIRE_LIGHT,
+                           (int(tip_x + ox), int(tip_y + oy)), 3)
+
+    def render_scene(self, shake=(0, 0)):
+        """Рисует мир с параллаксом и камерой, которая следует за стрелой."""
+        cam = self.cam_x
+        self.draw_background(screen, cam)
+        self.draw_world((shake[0] - cam, shake[1]), screen)
+        self.draw_power_bar(screen, cam)
 
     def draw_hud(self):
         pygame.draw.rect(screen, PANEL, (0, 0, WIDTH, 66))
@@ -908,16 +1074,17 @@ class SurkharbanGame:
         pygame.draw.rect(screen, TEXT, (self.btn_pause.x + 11, self.btn_pause.y + 9, 4, 16))
         pygame.draw.rect(screen, TEXT, (self.btn_pause.x + 21, self.btn_pause.y + 9, 4, 16))
 
-    def draw_power_bar(self):
+    def draw_power_bar(self, surface=None, cam=0):
+        surface = surface or screen
         if not self.charging:
             return
-        bar = pygame.Rect(ARCHER_X - 85, GROUND_Y - 190, 110, 8)
-        draw_round_rect(screen, bar, (10, 16, 27), 4, BORDER, 1)
+        bar = pygame.Rect(ARCHER_X - 85 - int(cam), GROUND_Y - 190, 110, 8)
+        draw_round_rect(surface, bar, (10, 16, 27), 4, BORDER, 1)
         fill_width = int((bar.width - 4) * self.power)
         if fill_width > 0:
             fill = pygame.Rect(bar.x + 2, bar.y + 2, fill_width, bar.height - 4)
             color = FIRE if self.power > 0.82 else GOLD
-            draw_round_rect(screen, fill, color, 3)
+            draw_round_rect(surface, fill, color, 3)
 
     def draw_round_banner(self):
         if self.round_banner_timer <= 0:
@@ -933,6 +1100,7 @@ class SurkharbanGame:
 
     def draw_menu(self):
         self.draw_background()
+        self.draw_flag()
         draw_text(screen, "СУРХАРБАН: ОГНЕННАЯ СТРЕЛА", font_title, GOLD_LIGHT,
                   center=(WIDTH // 2, 76), shadow=True)
         draw_text(screen, "Бурятская стрельба из традиционного лука", font_text, TEXT,
@@ -1036,6 +1204,8 @@ class SurkharbanGame:
                 "Ветер вправо - целься левее. Ветер влево - целься правее.",
                 font_small, MUTED, (right_x, 230), 350, 20
             )
+            draw_text(screen, "Порывы ветра резко усиливают снос.", font_tiny, MUTED,
+                      topleft=(right_x, 274))
             draw_text(screen, "ОГОНЬ ×2", font_small, GOLD, topleft=(right_x, 300))
             draw_wrapped_text(
                 screen,
@@ -1044,26 +1214,36 @@ class SurkharbanGame:
             )
 
             draw_round_rect(screen, pygame.Rect(110, 420, 780, 62), (22, 30, 46), 10, BORDER, 1)
-            draw_text(screen, "Совет: по дальним мишеням тяни лук сильнее, а при ветре бери поправку.",
-                      font_small, TEXT, center=(WIDTH // 2, 451))
+            draw_text(screen, "Суры далеко за краем экрана - камера летит за стрелой.",
+                      font_small, TEXT, center=(WIDTH // 2, 441))
+            draw_text(screen, "Тяни сильнее для дальних, при ветре бери поправку.",
+                      font_small, TEXT, center=(WIDTH // 2, 461))
         else:
             left_x, right_x = 110, 540
             draw_text(screen, "МИШЕНИ", font_small, GOLD, topleft=(left_x, 150))
             grid_x = left_x + 14
-            for index, key in enumerate(["near", "mid", "far", "air", "gold"]):
+            target_keys = ["near", "mid", "far", "air", "air_small", "gold"]
+            for index, key in enumerate(target_keys):
                 row_y = 182 + index * 34
                 data = TARGET_DATA[key]
-                draw_target_icon(screen, key, (grid_x + 18, row_y + 12), 26)
+                icon_size = 18 if key == "air_small" else 26
+                draw_target_icon(screen, key, (grid_x + 18, row_y + 12), icon_size)
                 draw_text(screen, data["name"], font_small, TEXT, topleft=(grid_x + 42, row_y + 4))
                 value = font_small.render(str(data["points"]), True, GOLD_LIGHT)
                 screen.blit(value, value.get_rect(topright=(grid_x + 360, row_y + 4)))
-            fire_y = 182 + 5 * 34 + 8
+            fire_y = 182 + len(target_keys) * 34 + 8
             draw_flame_icon(screen, (grid_x + 18, fire_y + 12), 8)
             draw_text(screen, "Огненная стрела", font_small, TEXT, topleft=(grid_x + 42, fire_y + 4))
             value = font_small.render("×2", True, FIRE_LIGHT)
             screen.blit(value, value.get_rect(topright=(grid_x + 360, fire_y + 4)))
             draw_text(screen, "Золотой сур - «Охотник» и «Мастер».", font_tiny, MUTED,
                       topleft=(grid_x, fire_y + 34))
+            draw_text(screen, "Малый диск - только «Мастер».", font_tiny, MUTED,
+                      topleft=(grid_x, fire_y + 52))
+            draw_text(screen, "Попадание в центр - бонус «В яблочко».", font_tiny, MUTED,
+                      topleft=(grid_x, fire_y + 70))
+            draw_text(screen, "Дальний сур бронирован - нужно два попадания.", font_tiny, MUTED,
+                      topleft=(grid_x, fire_y + 88))
 
             draw_text(screen, "ЗАХОД", font_small, GOLD, topleft=(right_x, 150))
             bullets = [
@@ -1174,14 +1354,13 @@ class SurkharbanGame:
                   center=(WIDTH // 2, 458))
 
     def draw_playing(self):
-        self.draw_background()
         offset = (0, 0)
         if self.shake_timer > 0:
             offset = (random.randint(-5, 5), random.randint(-4, 4))
 
-        self.draw_world(offset)
+        self.render_scene(offset)
         self.draw_hud()
-        self.draw_power_bar()
+        self.draw_round_banner()
 
         draw_text(screen, "ESC - пауза   •   ЛКМ - натяжение и выстрел", font_tiny, TEXT,
                   topleft=(WIDTH - 360, HEIGHT - 24))
@@ -1192,8 +1371,7 @@ class SurkharbanGame:
             screen.blit(vignette, (0, 0))
 
     def draw_paused(self):
-        self.draw_background()
-        self.draw_world()
+        self.render_scene()
         self.draw_hud()
 
         overlay = pygame.Surface((WIDTH, HEIGHT), pygame.SRCALPHA)
@@ -1208,8 +1386,7 @@ class SurkharbanGame:
         draw_button(screen, self.btn_pause_menu, "Выйти в меню", (92, 45, 52), TEXT, border_color=DANGER)
 
     def draw_game_over(self):
-        self.draw_background()
-        self.draw_world()
+        self.render_scene()
 
         overlay = pygame.Surface((WIDTH, HEIGHT), pygame.SRCALPHA)
         overlay.fill((2, 8, 16, 150))
@@ -1334,11 +1511,49 @@ class SurkharbanGame:
             self.draw_game_over()
         elif self.state == "RECORDS":
             self.draw_records()
+        self.draw_toast()
+
+    def draw_toast(self):
+        """Сообщение об ошибке внизу справа (вместо вылета игры)."""
+        if self.error_timer <= 0 or not self.error_message:
+            return
+        lines = wrap_text("Ошибка: " + self.error_message, font_tiny, 380)[:4]
+        if not lines:
+            return
+        width = max(font_tiny.size(line)[0] for line in lines) + 24
+        height = len(lines) * 16 + 14
+        box = pygame.Rect(WIDTH - 16 - width, HEIGHT - 16 - height, width, height)
+        draw_round_rect(screen, box, (48, 22, 28), 9, DANGER, 1)
+        for index, line in enumerate(lines):
+            draw_text(screen, line, font_tiny, (255, 214, 208),
+                      topleft=(box.x + 12, box.y + 7 + index * 16))
 
     def run(self):
+        logged = 0
         while True:
             dt = clock.tick(FPS)
-            self.handle_events()
-            self.update(dt)
-            self.draw()
-            pygame.display.flip()
+            try:
+                self.handle_events()
+                self.update(dt)
+                self.draw()
+                pygame.display.flip()
+            except SystemExit:
+                raise
+            except Exception as error:
+                # Не даём игре вылететь: пишем ошибку в лог и показываем внизу справа.
+                import traceback
+                if logged < 5:
+                    try:
+                        with open("surkharban_error.log", "a", encoding="utf-8") as log:
+                            traceback.print_exc(file=log)
+                    except OSError:
+                        pass
+                logged += 1
+                self.charging = False
+                self.arrow_active = False
+                self.notify_error(f"{type(error).__name__}: {error}")
+                try:
+                    self.draw_toast()
+                    pygame.display.flip()
+                except Exception:
+                    pass

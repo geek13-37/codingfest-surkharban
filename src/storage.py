@@ -20,11 +20,17 @@ def load_records():
 
 
 def save_record(player_name, score):
-    records = load_records()
+    """Пытается сохранить рекорд.
+    Возвращает (это_новый_рекорд, текст_ошибки_или_None)."""
+    try:
+        records = load_records()
+    except Exception as error:
+        return False, f"не удалось прочитать рекорды: {error}"
+
     previous = records.get(player_name)
     is_best = previous is None or score > previous
     if not is_best:
-        return False
+        return False, None
 
     records[player_name] = score
     temp_path = RECORDS_FILE + ".tmp"
@@ -32,7 +38,8 @@ def save_record(player_name, score):
         with open(temp_path, "w", encoding="utf-8") as file:
             json.dump(records, file, ensure_ascii=False, indent=4)
         os.replace(temp_path, RECORDS_FILE)
-    except OSError:
+        return True, None
+    except OSError as error:
         try:
             if os.path.exists(temp_path):
                 os.remove(temp_path)
@@ -41,9 +48,9 @@ def save_record(player_name, score):
         try:
             with open(RECORDS_FILE, "w", encoding="utf-8") as file:
                 json.dump(records, file, ensure_ascii=False, indent=4)
-        except OSError:
-            pass
-    return True
+            return True, None
+        except OSError as fallback_error:
+            return True, f"не удалось сохранить рекорд: {fallback_error}"
 
 
 def clear_all_records():

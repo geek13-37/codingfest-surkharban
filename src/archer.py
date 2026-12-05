@@ -17,14 +17,16 @@ def render_archer_sprite(aim_angle=-0.3, power=0.0, charging=False, fire=False, 
     body_x = 80
     feet_y = 230
 
-    # Тень.
-    pygame.draw.ellipse(surface, (20, 45, 33), (body_x - 45, feet_y - 6, 90, 15))
+    # Мягкая полупрозрачная тень на земле.
+    shadow = pygame.Surface((100, 18), pygame.SRCALPHA)
+    pygame.draw.ellipse(shadow, (20, 45, 33, 95), shadow.get_rect())
+    surface.blit(shadow, (body_x - 50, 222))
 
-    # Ноги и сапоги.
-    pygame.draw.line(surface, DEEL_DARK, (body_x - 12, 185), (body_x - 17, 218), 10)
-    pygame.draw.line(surface, DEEL_DARK, (body_x + 12, 185), (body_x + 17, 218), 10)
-    pygame.draw.ellipse(surface, (53, 37, 28), (body_x - 30, 214, 24, 12))
-    pygame.draw.ellipse(surface, (53, 37, 28), (body_x + 6, 214, 24, 12))
+    # Ноги и сапоги - стоят на земле.
+    pygame.draw.line(surface, DEEL_DARK, (body_x - 12, 188), (body_x - 16, 228), 10)
+    pygame.draw.line(surface, DEEL_DARK, (body_x + 12, 188), (body_x + 16, 228), 10)
+    pygame.draw.ellipse(surface, (53, 37, 28), (body_x - 30, 227, 24, 13))
+    pygame.draw.ellipse(surface, (53, 37, 28), (body_x + 6, 227, 24, 13))
 
     # Длинный дээл.
     deel_points = [
@@ -57,8 +59,8 @@ def render_archer_sprite(aim_angle=-0.3, power=0.0, charging=False, fire=False, 
     ], 1)
 
     # Блики на сапогах.
-    pygame.draw.line(surface, (93, 68, 49), (body_x - 24, 218), (body_x - 13, 218), 2)
-    pygame.draw.line(surface, (93, 68, 49), (body_x + 12, 218), (body_x + 23, 218), 2)
+    pygame.draw.line(surface, (93, 68, 49), (body_x - 24, 231), (body_x - 13, 231), 2)
+    pygame.draw.line(surface, (93, 68, 49), (body_x + 12, 231), (body_x + 23, 231), 2)
 
     # Грудь и плечи.
     pygame.draw.ellipse(surface, lighten(DEEL, 12), (body_x - 27, 126, 54, 35))
@@ -73,6 +75,10 @@ def render_archer_sprite(aim_angle=-0.3, power=0.0, charging=False, fire=False, 
         pygame.draw.line(surface, (220, 200, 170), (ax, quiver.y + 4), (ax - 3, quiver.y - 12), 2)
         pygame.draw.polygon(surface, (200, 75, 60),
                             [(ax - 3, quiver.y - 12), (ax + 2, quiver.y - 8), (ax - 2, quiver.y - 4)])
+
+    # Шея.
+    pygame.draw.rect(surface, SKIN, (body_x - 3, 104, 16, 24), border_radius=4)
+    pygame.draw.line(surface, (188, 142, 108), (body_x - 2, 110), (body_x - 2, 124), 1)
 
     # Голова.
     pygame.draw.circle(surface, SKIN, (body_x + 3, 100), 15)
@@ -187,8 +193,9 @@ def render_archer_sprite(aim_angle=-0.3, power=0.0, charging=False, fire=False, 
     return surface
 
 
+ARCHER_SCALE = 0.8
 ARCHER_X = 120
-BOW_POS = (ARCHER_X + 40, GROUND_Y - 120)
+BOW_POS = (ARCHER_X + 40 * ARCHER_SCALE, GROUND_Y - 120 * ARCHER_SCALE)
 
 
 def draw_archer(surface, x, ground_y, aim_angle=-0.3, power=0.0, charging=False,
@@ -197,6 +204,6 @@ def draw_archer(surface, x, ground_y, aim_angle=-0.3, power=0.0, charging=False,
     if abs(scale - 1.0) > 0.001:
         size = (max(1, int(sprite.get_width() * scale)), max(1, int(sprite.get_height() * scale)))
         sprite = pygame.transform.smoothscale(sprite, size)
-    bob = math.sin(time_sec * 2.2) * 1.4
-    rect = sprite.get_rect(midbottom=(int(x + offset[0]), int(ground_y + offset[1] + bob)))
+    # Лучник стоит на земле, без покачивания.
+    rect = sprite.get_rect(midbottom=(int(x + offset[0]), int(ground_y + offset[1])))
     surface.blit(sprite, rect)

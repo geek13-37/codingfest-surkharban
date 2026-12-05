@@ -27,19 +27,22 @@ class TargetSur:
         self.alive = True
         self.phase = random.uniform(0.0, math.tau)
         self.dir = random.choice([-1, 1])
-        self.speed = (2.2 if self.kind == "air" else 1.0 if self.kind == "gold" else 0.6) * speed_mult
-        self.bob = 24 if self.kind == "air" else 7 if self.kind == "gold" else 0
+        self.speed = float(data.get("speed", 1.0)) * speed_mult
+        self.bob = data.get("bob", 0)
+        self.max_hp = int(data.get("hp", 1))
+        self.hp = self.max_hp
         self.time = 0.0
 
     def update(self, dt):
         self.time += dt
         if self.kind == "air":
             self.x += self.speed * 60.0 * self.dir * dt
-            left_limit, right_limit = 520, WIDTH - 70
+            left_limit, right_limit = self.base_x - 60, self.base_x + 60
             self.y = self.base_y + math.sin(self.time * 2.2 + self.phase) * self.bob
         elif self.kind == "gold":
+            # Золотой сур проходит через соседние суры и возвращается обратно.
             self.x += self.speed * 60.0 * self.dir * dt
-            left_limit, right_limit = 855, WIDTH - 70
+            left_limit, right_limit = self.base_x - 130, self.base_x + 130
             self.y = self.base_y + math.sin(self.time * 2.2 + self.phase) * self.bob
         else:
             # Наземные суры медленно ходят влево-вправо вокруг своего места.
@@ -127,13 +130,14 @@ def draw_target(surface, target, offset=(0, 0)):
     y = int(target.y + offset[1])
 
     if target.kind == "air":
-        pygame.draw.line(surface, (235, 226, 205), (x, 0), (x, y - target.radius), 1)
-        pygame.draw.circle(surface, (52, 34, 28), (x + 4, y + 5), target.radius + 4)
-        pygame.draw.circle(surface, AIR_GOLD, (x, y), target.radius)
-        pygame.draw.circle(surface, AIR_RED, (x, y), target.radius - 8)
-        pygame.draw.circle(surface, TEXT, (x, y), target.radius - 17)
-        pygame.draw.circle(surface, AIR_RED, (x, y), 5)
-        pygame.draw.circle(surface, (250, 238, 205), (x, y), target.radius, 2)
+        radius = target.radius
+        pygame.draw.line(surface, (235, 226, 205), (x, 0), (x, y - radius), 1)
+        pygame.draw.circle(surface, (52, 34, 28), (x + 4, y + 5), radius + 4)
+        pygame.draw.circle(surface, AIR_GOLD, (x, y), radius)
+        pygame.draw.circle(surface, AIR_RED, (x, y), max(2, int(radius * 0.7)))
+        pygame.draw.circle(surface, TEXT, (x, y), max(1, int(radius * 0.36)))
+        pygame.draw.circle(surface, AIR_RED, (x, y), max(2, int(radius * 0.18)))
+        pygame.draw.circle(surface, (250, 238, 205), (x, y), radius, 2)
     else:
         width = 36 if target.kind == "ground" else 32
         height = 48 if target.kind == "ground" else 42
@@ -152,6 +156,22 @@ def draw_target(surface, target, offset=(0, 0)):
         if target.kind == "gold":
             pygame.draw.circle(surface, (255, 244, 190), (x, y - 1), 4)
 
+        if target.max_hp > 1:
+            # Бронированные пластины по бокам.
+            pygame.draw.rect(surface, (150, 160, 172), (rect.left - 1, y - 17, 6, 34), border_radius=2)
+            pygame.draw.rect(surface, (150, 160, 172), (rect.right - 5, y - 17, 6, 34), border_radius=2)
+            pygame.draw.circle(surface, (205, 212, 222), (rect.left + 2, y - 13), 2)
+            pygame.draw.circle(surface, (205, 212, 222), (rect.right - 2, y - 13), 2)
+        if target.hp < target.max_hp:
+            # Трещины после скола.
+            for cx0, cy0, cx1, cy1 in [
+                (x - 7, y - 14, x - 2, y - 3),
+                (x - 2, y - 3, x - 8, y + 8),
+                (x + 6, y - 11, x + 2, y + 1),
+                (x + 2, y + 1, x + 9, y + 11),
+            ]:
+                pygame.draw.line(surface, (38, 28, 22), (cx0, cy0), (cx1, cy1), 1)
+
     label = font_small.render(f"{target.points}", True, GOLD_LIGHT)
     surface.blit(label, label.get_rect(center=(x, y - target.radius - 24)))
 
@@ -160,10 +180,11 @@ def draw_target_icon(surface, key, center, size=56):
     data = TARGET_DATA[key]
     x, y = center
     if data["kind"] == "air":
-        pygame.draw.circle(surface, AIR_GOLD, (x, y), size // 2)
-        pygame.draw.circle(surface, AIR_RED, (x, y), size // 2 - 6)
-        pygame.draw.circle(surface, TEXT, (x, y), size // 4)
-        pygame.draw.circle(surface, AIR_RED, (x, y), 3)
+        radius = max(3, size // 2)
+        pygame.draw.circle(surface, AIR_GOLD, (x, y), radius)
+        pygame.draw.circle(surface, AIR_RED, (x, y), max(2, int(radius * 0.62)))
+        pygame.draw.circle(surface, TEXT, (x, y), max(1, int(radius * 0.34)))
+        pygame.draw.circle(surface, AIR_RED, (x, y), max(1, int(radius * 0.16)))
     else:
         width = int(size * 0.55)
         height = int(size * 0.82)

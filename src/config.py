@@ -3,6 +3,7 @@
 WIDTH, HEIGHT = 1000, 700
 FPS = 60
 GROUND_Y = HEIGHT - 100
+WORLD_W = 2000
 MAX_NAME_LEN = 18
 
 SKY_TOP = (25, 32, 68)
@@ -48,56 +49,78 @@ TARGET_DATA = {
         "name": "Ближний сур",
         "points": 50,
         "kind": "ground",
-        "radius": 25,
-        "base_x": 555,
+        "radius": 20,
+        "base_x": 980,
         "base_y": GROUND_Y - 24,
+        "speed": 1.0,
+        "bob": 0,
         "desc": "Ближний рубеж",
     },
     "mid": {
         "name": "Средний сур",
         "points": 75,
         "kind": "ground",
-        "radius": 25,
-        "base_x": 680,
+        "radius": 20,
+        "base_x": 1250,
         "base_y": GROUND_Y - 24,
+        "speed": 1.0,
+        "bob": 0,
         "desc": "Средняя дистанция",
     },
     "far": {
         "name": "Дальний сур",
         "points": 100,
         "kind": "ground",
-        "radius": 25,
-        "base_x": 805,
+        "radius": 20,
+        "base_x": 1550,
         "base_y": GROUND_Y - 24,
-        "desc": "Дальний рубеж",
+        "speed": 1.0,
+        "bob": 0,
+        "hp": 2,
+        "desc": "Бронированный рубеж",
     },
     "air": {
-        "name": "Мишень",
-        "points": 150,
+        "name": "Большой диск",
+        "points": 170,
         "kind": "air",
-        "radius": 27,
-        "base_x": 690,
+        "radius": 22,
+        "base_x": 1150,
         "base_y": 235,
-        "desc": "Подвижная мишень",
+        "speed": 3.0,
+        "bob": 26,
+        "desc": "Подвижный диск",
+    },
+    "air_small": {
+        "name": "Малый диск",
+        "points": 200,
+        "kind": "air",
+        "radius": 14,
+        "base_x": 1400,
+        "base_y": 205,
+        "speed": 3.4,
+        "bob": 34,
+        "desc": "Быстрый маленький диск",
     },
     "gold": {
         "name": "Золотой сур",
         "points": 200,
         "kind": "gold",
-        "radius": 21,
-        "base_x": 870,
+        "radius": 17,
+        "base_x": 1750,
         "base_y": GROUND_Y - 22,
-        "desc": "Со второго захода",
+        "speed": 2.6,
+        "bob": 7,
+        "desc": "Ходит по всему полю",
     },
 }
 
-TARGET_ORDER = ["near", "mid", "far", "air", "gold"]
+TARGET_ORDER = ["near", "mid", "far", "air", "air_small", "gold"]
 
 DIFFICULTIES = [
     {
         "name": "Новичок",
-        "wind": 0.01,
-        "speed": 0.75,
+        "wind": 0.02,
+        "speed": 0.85,
         "arrows": 30,
         "mult": 1.0,
         "target_keys": ["near", "mid", "far", "air"],
@@ -105,8 +128,8 @@ DIFFICULTIES = [
     },
     {
         "name": "Охотник",
-        "wind": 0.065,
-        "speed": 1.0,
+        "wind": 0.11,
+        "speed": 1.1,
         "arrows": 26,
         "mult": 1.25,
         "target_keys": ["near", "mid", "far", "air", "gold"],
@@ -114,11 +137,11 @@ DIFFICULTIES = [
     },
     {
         "name": "Мастер",
-        "wind": 0.12,
-        "speed": 1.35,
+        "wind": 0.2,
+        "speed": 1.45,
         "arrows": 22,
         "mult": 1.5,
-        "target_keys": ["near", "mid", "far", "air", "gold"],
+        "target_keys": ["near", "mid", "far", "air", "air_small", "gold"],
         "desc": "Сильный ветер и быстрые мишени",
     },
 ]
